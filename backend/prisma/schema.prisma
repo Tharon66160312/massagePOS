@@ -2,9 +2,10 @@ generator client {
   provider = "prisma-client-js"
 }
 
-// Local zero-config database (file:./dev.db). For PostgreSQL production, set provider = "postgresql".
+// Cloud PostgreSQL (Vercel + Neon / Supabase / Docker Postgres).
+// For local SQLite dev without Postgres, run: npm.cmd run db:use-sqlite
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 

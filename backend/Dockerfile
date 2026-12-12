@@ -15,9 +15,9 @@ RUN npx prisma generate && npx next build
 FROM node:22-alpine AS run
 WORKDIR /app
 RUN apk add --no-cache openssl
-ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
+ENV NODE_ENV=production PORT=3001 HOSTNAME=0.0.0.0
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
-COPY --from=build /app/public ./public
-EXPOSE 3000
+COPY --from=build /app/prisma ./prisma
+EXPOSE 3001
 CMD ["node", "server.js"]

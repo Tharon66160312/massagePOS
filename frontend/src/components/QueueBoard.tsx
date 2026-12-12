@@ -44,12 +44,23 @@ export function QueueBoard({ role }: { role: Role }) {
 
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(''), 3000); };
 
-  // live board via SSE scoped to active branch
+  // Live board polling every 4s (works reliably on both Vercel Serverless and Docker/Local)
   useEffect(() => {
+    let active = true;
     const qs = activeBranchId ? `?branchId=${activeBranchId}` : '';
-    const es = new EventSource(`/api/stream${qs}`);
-    es.onmessage = (e) => setBoard(JSON.parse(e.data));
-    return () => es.close();
+    const loadBoard = () =>
+      fetch(`/api/bookings${qs}`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (active && d) setBoard(d);
+        })
+        .catch(() => {});
+    loadBoard();
+    const timer = setInterval(loadBoard, 4000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, [activeBranchId]);
   useEffect(() => {
     const qs = activeBranchId ? `?branchId=${activeBranchId}` : '';

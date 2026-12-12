@@ -11,30 +11,38 @@ export const ACCESS = ACCESS_CLIENT;
 export type AuthUser = { id: string; role: Role; name?: string | null; branchId?: number | null };
 
 export async function requireRole(roles: Role[]) {
+  // 1. Trusted server-to-server proxy headers from Frontend (verified by shared NEXTAUTH_SECRET)
+  const h = headers();
+  const internalSecret = h.get('x-internal-secret');
+  const expectedSecret = process.env.NEXTAUTH_SECRET;
+  const headerRole = h.get('x-user-role') as Role | null;
+  if (
+    expectedSecret &&
+    internalSecret === expectedSecret &&
+    headerRole &&
+    ['OWNER', 'MANAGER', 'STAFF', 'THERAPIST'].includes(headerRole)
+  ) {
+    if (!roles.includes(headerRole))
+      return { error: NextResponse.json({ error: 'ไม่มีสิทธิ์ใช้งาน' }, { status: 403 }) } as const;
+    const headerBranch = h.get('x-user-branch-id');
+    return {
+      session: {
+        user: {
+          id: h.get('x-user-id') ?? 'system',
+          role: headerRole,
+          name: decodeURIComponent(h.get('x-user-name') ?? ''),
+          branchId: headerBranch ? Number(headerBranch) : null,
+        } as AuthUser,
+      },
+    } as const;
+  }
+
+  // 2. Direct NextAuth JWT cookie (same-origin or shared cookie domain)
   const session = await getServerSession(authOptions);
   if (session?.user?.role) {
     if (!roles.includes(session.user.role))
       return { error: NextResponse.json({ error: 'ไม่มีสิทธิ์ใช้งาน' }, { status: 403 }) } as const;
     return { session: { user: session.user as AuthUser } } as const;
-  }
-
-  const h = headers();
-  const headerRole = h.get('x-user-role') as Role | null;
-  const headerUid = h.get('x-user-id') ?? 'system';
-  const headerBranch = h.get('x-branch-id');
-  if (headerRole && ['OWNER', 'MANAGER', 'STAFF', 'THERAPIST'].includes(headerRole)) {
-    if (!roles.includes(headerRole))
-      return { error: NextResponse.json({ error: 'ไม่มีสิทธิ์ใช้งาน' }, { status: 403 }) } as const;
-    return {
-      session: {
-        user: {
-          id: headerUid,
-          role: headerRole,
-          name: h.get('x-user-name') ?? '',
-          branchId: headerBranch ? Number(headerBranch) : null,
-        } as AuthUser,
-      },
-    } as const;
   }
 
   return { error: NextResponse.json({ error: 'กรุณาเข้าสู่ระบบ' }, { status: 401 }) } as const;

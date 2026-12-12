@@ -12,8 +12,10 @@ export default async function ReceiptPage({ params }: { params: { id: string } }
   const session = await getServerSession(authOptions);
   const res = await fetch(`${BACKEND_URL}/api/bills/${encodeURIComponent(params.id)}`, {
     headers: {
+      'x-internal-secret': process.env.NEXTAUTH_SECRET ?? '',
       'x-user-role': session?.user?.role ?? 'STAFF',
       'x-user-id': session?.user?.id ?? '',
+      ...(session?.user?.branchId ? { 'x-user-branch-id': String(session.user.branchId) } : {}),
     },
     cache: 'no-store',
   }).catch(() => null);
