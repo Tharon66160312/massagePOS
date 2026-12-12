@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import type { Board, BoardBooking, Catalog, Room } from '@/lib/types';
+import { useBranch } from './BranchProvider';
 
 const ROOM_BADGE: Record<Room['status'], { label: string; variant: 'success' | 'danger' | 'info' | 'warning' }> = {
   AVAILABLE: { label: 'ว่าง', variant: 'success' },
@@ -27,6 +28,7 @@ const toLocalInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() *
 
 export function QueueBoard({ role }: { role: Role }) {
   const canBook = role !== 'THERAPIST';
+  const { activeBranchId, activeBranch } = useBranch();
   const [board, setBoard] = useState<Board | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -42,21 +44,26 @@ export function QueueBoard({ role }: { role: Role }) {
 
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(''), 3000); };
 
-  // live board via SSE (falls back to the browser's automatic reconnect)
+  // live board via SSE scoped to active branch
   useEffect(() => {
-    const es = new EventSource('/api/stream');
+    const qs = activeBranchId ? `?branchId=${activeBranchId}` : '';
+    const es = new EventSource(`/api/stream${qs}`);
     es.onmessage = (e) => setBoard(JSON.parse(e.data));
     return () => es.close();
-  }, []);
+  }, [activeBranchId]);
   useEffect(() => {
-    fetch('/api/catalog').then((r) => r.json()).then((c: Catalog) => {
+    const qs = activeBranchId ? `?branchId=${activeBranchId}` : '';
+    fetch(`/api/catalog${qs}`).then((r) => r.json()).then((c: Catalog) => {
       setCatalog(c);
       setForm((f) => ({ ...f, serviceId: c.services[0]?.id ?? 0, therapistId: c.therapists[0]?.id ?? 0, roomId: c.rooms[0]?.id ?? 0 }));
     });
-  }, []);
+  }, [activeBranchId]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
 
-  async function refresh() { setBoard(await fetch('/api/bookings').then((r) => r.json())); }
+  async function refresh() {
+    const qs = activeBranchId ? `?branchId=${activeBranchId}` : '';
+    setBoard(await fetch(`/api/bookings${qs}`).then((r) => r.json()));
+  }
   async function patch(url: string, status: string) {
     const res = await fetch(url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) });
     if (!res.ok) flash((await res.json()).error ?? 'ทำรายการไม่สำเร็จ');
@@ -83,7 +90,7 @@ export function QueueBoard({ role }: { role: Role }) {
     <main className="workspace">
       <header className="workspace__head">
         <div>
-          <h1>การจองและคิว</h1>
+          <h1>การจองและคิว {activeBranch ? `· ${activeBranch.name}` : ''}</h1>
           <p>สถานะห้อง หมอนวด และคิววันนี้ อัปเดตอัตโนมัติ (รองรับทั้งหน้าร้าน โทรศัพท์ LINE OA และเว็บ)</p>
         </div>
         <Button variant="outline" asChild>

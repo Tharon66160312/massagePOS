@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import { baht, linePrice } from '@/lib/money';
 import { PAY_ICON, PAY_LABEL, type BoardBooking, type Catalog, type PayMethod, type Service } from '@/lib/types';
 import type { CustomerPackageItem, VoucherItem } from './PackagesView';
+import { useBranch } from './BranchProvider';
 
 const CATEGORIES = ['ทั้งหมด', 'นวดไทย', 'นวดน้ำมัน', 'นวดเฉพาะจุด', 'บริการเสริม', 'สินค้าปลีก', 'แพ็กเกจ'];
 const OFFLINE_QUEUE_KEY = 'lamun_pos_offline_bills_v1';
@@ -76,6 +77,7 @@ function Select({
 
 export function PosScreen() {
   const params = useSearchParams();
+  const { activeBranchId, activeBranch } = useBranch();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [query, setQuery] = useState('');
@@ -100,6 +102,7 @@ export function PosScreen() {
   // Voucher state
   const [voucherInput, setVoucherInput] = useState('');
   const [appliedVoucher, setAppliedVoucher] = useState<VoucherItem | null>(null);
+  const [showQrModal, setShowQrModal] = useState(false);
   const [offlineQueue, setOfflineQueue] = useState<Record<string, unknown>[]>([]);
   const [isOffline, setIsOffline] = useState(false);
 
@@ -145,8 +148,9 @@ export function PosScreen() {
     flash(synced > 0 ? `ซิงก์บิลออฟไลน์สำเร็จ ${synced} บิล` : 'ยังไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้');
   }
 
+  const bq = activeBranchId ? `&branchId=${activeBranchId}` : '';
   const loadHeld = () =>
-    fetch('/api/bills?status=HELD')
+    fetch(`/api/bills?status=HELD${bq}`)
       .then((r) => r.json())
       .then(setHeld)
       .catch(() => {});
@@ -171,18 +175,21 @@ export function PosScreen() {
     setTimeout(() => setToast(''), 8000);
   };
   const refreshBillNo = () =>
-    fetch('/api/bills?next=1')
+    fetch(`/api/bills?next=1${bq}`)
       .then((r) => r.json())
       .then((d) => setBillNo(d.billNo))
       .catch(() => {});
 
   useEffect(() => {
-    fetch('/api/catalog')
+    const qs = activeBranchId ? `?branchId=${activeBranchId}` : '';
+    fetch(`/api/catalog${qs}`)
       .then((r) => r.json())
       .then(setCatalog);
+    setLines([]);
+    setResumeId(null);
     refreshBillNo();
     loadHeld();
-  }, []);
+  }, [activeBranchId]);
 
   // Open from the queue board: /pos?booking=ID pre-fills the bill.
   const bookingId = Number(params.get('booking')) || undefined;
@@ -268,22 +275,41 @@ export function PosScreen() {
   }
 
   const toggleService = (s: Service) =>
-    setLines((ls) =>
-      ls.some((l) => l.service.id === s.id)
-        ? ls.filter((l) => l.service.id !== s.id)
-        : [
-            ...ls,
-            {
-              uid: uid++,
-              service: s,
-              minutes: s.minutes,
-              therapistId: catalog?.therapists[0]?.id,
-              roomId: catalog?.rooms[0]?.id,
-              note: '',
-            },
-          ],
-    );
+    setLines((ls) => {
+      if (ls.some((l) => l.service.id === s.id)) return ls.filter((l) => l.service.id !== s.id);
+      // Round-robin queue: pick the first AVAILABLE therapist in queueOrder (or fallback to first)
+      const nextTherapist = catalog?.therapists.find((t) => t.status === 'AVAILABLE') ?? catalog?.therapists[0];
+      const nextRoom = catalog?.rooms.find((r) => r.status === 'AVAILABLE') ?? catalog?.rooms[0];
+      return [
+        ...ls,
+        {
+          uid: uid++,
+          service: s,
+          minutes: s.minutes,
+          therapistId: nextTherapist?.id,
+          roomId: nextRoom?.id,
+          note: '',
+        },
+      ];
+    });
   const update = (id: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.uid === id ? { ...l, ...patch } : l)));
+
+  const promptPayBillPart =
+    total <= 0 ? 0 : split ? Number(amounts.PROMPTPAY) || 0 : method === 'PROMPTPAY' ? total : 0;
+  const promptPayTipPart = tipNum > 0 && tipMethod === 'PROMPTPAY' ? tipNum : 0;
+  const promptPayDue = promptPayBillPart + promptPayTipPart;
+
+  function handlePayClick() {
+    if (busy || !lines.length) return;
+    if (total > 0 && split && splitRemaining !== 0) {
+      return flash(`ยอดแบ่งจ่ายยังไม่ครบ (เหลือ ${baht(splitRemaining)})`);
+    }
+    if (promptPayDue > 0) {
+      setShowQrModal(true);
+      return;
+    }
+    submit('PAID');
+  }
 
   async function submit(status: 'PAID' | 'HELD') {
     if (busy || !lines.length) return;
@@ -343,6 +369,7 @@ export function PosScreen() {
     setPicked(null);
     setDiscount('');
     setAppliedVoucher(null);
+    setShowQrModal(false);
     setResumeId(null);
     refreshBillNo();
     loadHeld();
@@ -360,7 +387,7 @@ export function PosScreen() {
       <main className="workspace">
         <header className="workspace__head">
           <div>
-            <h1>ขายหน้าร้าน</h1>
+            <h1>ขายหน้าร้าน {activeBranch ? `· ${activeBranch.name}` : ''}</h1>
             <p>ให้ทุกการพักผ่อน เริ่มต้นอย่างราบรื่น</p>
           </div>
           <div className="workspace__actions">
@@ -425,13 +452,18 @@ export function PosScreen() {
         </div>
 
         <div className="section-head section-head--lg">
-          <h2>หมอนวด</h2>
+          <h2>หมอนวด (เรียงตามลำดับวนคิว)</h2>
+          <span style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 500 }}>
+            คิวถัดไป: {catalog.therapists.find((t) => t.status === 'AVAILABLE')?.name ?? 'ไม่มีหมอว่าง'}
+          </span>
         </div>
         <div className="grid-3">
-          {catalog.therapists.map((t) => (
+          {catalog.therapists.map((t, idx) => (
             <div key={t.id} className="therapist">
               <div>
-                <div className="therapist__name">{t.name}</div>
+                <div className="therapist__name">
+                  #{idx + 1} {t.name}
+                </div>
                 <div className="therapist__meta">
                   {t.specialty} · {t.years} ปี
                 </div>
@@ -809,8 +841,35 @@ export function PosScreen() {
             </>
           )}
 
-          <button className="cta" disabled={!lines.length || busy} onClick={() => submit('PAID')}>
-            <span>{total === 0 ? 'ยืนยันตัดแพ็กเกจ / บัตรกำนัล' : `รับชำระเงิน ${baht(total)}`}</span>
+          {promptPayDue > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowQrModal(true)}
+              style={{
+                width: '100%',
+                marginTop: 10,
+                padding: '8px 12px',
+                borderRadius: 8,
+                border: '1px solid var(--primary)',
+                background: '#f3f7ef',
+                color: 'var(--primary)',
+                fontSize: 12,
+                fontWeight: 500,
+                textAlign: 'center',
+              }}
+            >
+              แสดงหน้าจอ QR พร้อมเพย์รับเงิน ({baht(promptPayDue)})
+            </button>
+          )}
+
+          <button className="cta" disabled={!lines.length || busy} onClick={handlePayClick}>
+            <span>
+              {total === 0
+                ? 'ยืนยันตัดแพ็กเกจ / บัตรกำนัล'
+                : promptPayDue > 0
+                  ? `แสดง QR รับชำระ ${baht(total)}`
+                  : `รับชำระเงิน ${baht(total)}`}
+            </span>
             <Icon name="arrow" />
           </button>
           <div className="foot">
@@ -833,6 +892,125 @@ export function PosScreen() {
           </div>
         </div>
       </aside>
+      {showQrModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="ชำระเงินผ่าน QR พร้อมเพย์"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 50,
+            background: 'rgb(15 28 22 / 60%)',
+            backdropFilter: 'blur(3px)',
+            display: 'grid',
+            placeItems: 'center',
+            padding: 16,
+          }}
+          onClick={() => !busy && setShowQrModal(false)}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 420,
+              background: '#fff',
+              borderRadius: 16,
+              padding: 20,
+              boxShadow: '0 20px 50px rgb(0 0 0 / 25%)',
+              textAlign: 'center',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <div style={{ textAlign: 'left' }}>
+                <div style={{ fontSize: 17, fontWeight: 600, color: 'var(--ink)' }}>สแกน QR พร้อมเพย์รับเงิน</div>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  บิล #{billNo} {activeBranch ? `· ${activeBranch.name}` : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="ปิดหน้าต่าง QR"
+                onClick={() => setShowQrModal(false)}
+                style={{ fontSize: 18, padding: '4px 8px', color: 'var(--muted)' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              style={{
+                background: '#f3f7ef',
+                border: '1px solid var(--line)',
+                borderRadius: 10,
+                padding: '10px 14px',
+                marginBottom: 12,
+              }}
+            >
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>ยอดโอนเข้าบัญชีพร้อมเพย์</div>
+              <div style={{ fontSize: 28, fontWeight: 600, color: 'var(--primary)', lineHeight: 1.25 }}>
+                {baht(promptPayDue)}
+              </div>
+              {promptPayTipPart > 0 && (
+                <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
+                  (รวมทิปพร้อมเพย์ {baht(promptPayTipPart)} แล้ว)
+                </div>
+              )}
+            </div>
+
+            <div
+              style={{
+                borderRadius: 12,
+                overflow: 'hidden',
+                border: '1px solid var(--line)',
+                background: '#fff',
+                display: 'flex',
+                justifyContent: 'center',
+              }}
+            >
+              <img
+                src="/promptpay-qr.jpg"
+                alt="QR Code พร้อมเพย์รับเงิน"
+                style={{ width: '100%', maxHeight: 430, objectFit: 'contain' }}
+              />
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: 10, marginTop: 14 }}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowQrModal(false)}
+                style={{
+                  height: 46,
+                  borderRadius: 10,
+                  border: '1px solid var(--line)',
+                  background: '#fff',
+                  color: 'var(--ink)',
+                  fontWeight: 500,
+                  textAlign: 'center',
+                }}
+              >
+                กลับไปแก้ไข
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => submit('PAID')}
+                style={{
+                  height: 46,
+                  borderRadius: 10,
+                  background: 'var(--primary)',
+                  color: '#fff',
+                  fontWeight: 600,
+                  textAlign: 'center',
+                }}
+              >
+                {busy ? 'กำลังบันทึกบิล…' : 'ยืนยันได้รับยอดโอนแล้ว'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {toast && (
         <div className="toast" role="status">
           {toast}

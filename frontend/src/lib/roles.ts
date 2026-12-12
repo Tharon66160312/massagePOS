@@ -14,6 +14,10 @@ export const ACCESS_CLIENT: Record<string, Role[]> = {
   customers: ['OWNER', 'MANAGER', 'STAFF'],
   packages: ['OWNER', 'MANAGER', 'STAFF'],
   inventory: ['OWNER', 'MANAGER', 'STAFF'],
+  services: ['OWNER', 'MANAGER'],
+  team: ['OWNER', 'MANAGER'],
+  branches: ['OWNER'],
   queue: ['OWNER', 'MANAGER', 'STAFF', 'THERAPIST'],
+  calculator: ['OWNER', 'MANAGER'],
   reports: ['OWNER', 'MANAGER'],
 };

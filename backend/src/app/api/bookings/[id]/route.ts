@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { requireRole } from '@/lib/rbac';
+import { requireRole, resolveBranchId } from '@/lib/rbac';
 
 const body = z.object({ status: z.enum(['IN_SERVICE', 'DONE', 'CANCELLED']) });
 
@@ -16,6 +16,11 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 
   const booking = await prisma.booking.findUnique({ where: { id } });
   if (!booking) return NextResponse.json({ error: 'ไม่พบการจอง' }, { status: 404 });
+  if (auth.session.user.role !== 'OWNER') {
+    const userBranchId = await resolveBranchId(req, auth.session.user);
+    if (booking.branchId !== userBranchId)
+      return NextResponse.json({ error: 'ไม่มีสิทธิ์แก้ไขการจองของสาขาอื่น' }, { status: 403 });
+  }
   if (booking.status === 'DONE' || booking.status === 'CANCELLED')
     return NextResponse.json({ error: 'การจองนี้จบแล้ว' }, { status: 409 });
 

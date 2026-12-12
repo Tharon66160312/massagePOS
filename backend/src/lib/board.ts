@@ -17,17 +17,23 @@ export function bangkokMonthRange(month?: string) {
   return { month: m, start, end };
 }
 
-/** Snapshot used by the queue board (REST + SSE). */
-export async function getBoard() {
+/** Snapshot used by the queue board (REST + SSE), scoped to a branch. */
+export async function getBoard(branchId: number) {
   const { start, end } = bangkokDayRange();
-  const [rooms, therapists, bookings] = await Promise.all([
-    prisma.room.findMany({ orderBy: { id: 'asc' } }),
-    prisma.therapist.findMany({ orderBy: { id: 'asc' } }),
+  const [branch, rooms, therapists, bookings] = await Promise.all([
+    prisma.branch.findUnique({ where: { id: branchId }, select: { id: true, code: true, name: true } }),
+    prisma.room.findMany({ where: { branchId }, orderBy: { id: 'asc' } }),
+    prisma.therapist.findMany({ where: { branchId }, orderBy: [{ queueOrder: 'asc' }, { id: 'asc' }] }),
     prisma.booking.findMany({
-      where: { startsAt: { gte: start, lt: end }, status: { not: 'CANCELLED' } },
-      include: { service: { select: { name: true, minutes: true } }, therapist: { select: { name: true } }, room: { select: { name: true } }, customer: { select: { name: true } } },
+      where: { branchId, startsAt: { gte: start, lt: end }, status: { not: 'CANCELLED' } },
+      include: {
+        service: { select: { name: true, minutes: true } },
+        therapist: { select: { name: true } },
+        room: { select: { name: true } },
+        customer: { select: { name: true } },
+      },
       orderBy: { startsAt: 'asc' },
     }),
   ]);
-  return { now: new Date().toISOString(), rooms, therapists, bookings };
+  return { now: new Date().toISOString(), branch, rooms, therapists, bookings };
 }

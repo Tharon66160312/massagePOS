@@ -6,6 +6,7 @@ export function GET() {
     status: 'ok',
     endpoints: [
       '/api/auth/login',
+      '/api/branches',
       '/api/catalog',
       '/api/bookings',
       '/api/rooms/[id]',
@@ -16,6 +17,7 @@ export function GET() {
       '/api/customer-packages',
       '/api/vouchers',
       '/api/inventory',
+      '/api/finance',
       '/api/reports/daily',
       '/api/public/booking',
       '/api/stream',

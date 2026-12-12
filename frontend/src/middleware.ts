@@ -15,4 +15,4 @@ export default withAuth(
   { callbacks: { authorized: ({ token }) => !!token } },
 );
 
-export const config = { matcher: ['/pos/:path*', '/queue/:path*', '/reports/:path*', '/receipt/:path*', '/customers/:path*', '/packages/:path*', '/inventory/:path*'] };
+export const config = { matcher: ['/pos/:path*', '/queue/:path*', '/reports/:path*', '/receipt/:path*', '/customers/:path*', '/packages/:path*', '/inventory/:path*', '/services/:path*', '/team/:path*', '/branches/:path*', '/calculator/:path*'] };

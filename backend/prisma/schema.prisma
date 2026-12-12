@@ -8,50 +8,80 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model Branch {
+  id         Int             @id @default(autoincrement())
+  code       String          @unique // e.g. "ARI", "THG"
+  name       String          // e.g. "สาขาอารีย์"
+  branchCode String          @default("00000") // 5-digit Thai Revenue Dept branch code
+  address    String          @default("")
+  phone      String          @default("")
+  isMain     Boolean         @default(false)
+  active     Boolean         @default(true)
+  createdAt  DateTime        @default(now())
+  users      User[]
+  rooms      Room[]
+  therapists Therapist[]
+  bookings   Booking[]
+  bills      Bill[]
+  inventory  InventoryItem[]
+  expenses   MonthlyExpense[]
+}
+
 model User {
   id           String     @id @default(cuid())
   email        String     @unique
   name         String
   passwordHash String
   role         String     @default("STAFF") // OWNER | MANAGER | STAFF | THERAPIST
+  branchId     Int?       // null = all branches (OWNER)
+  branch       Branch?    @relation(fields: [branchId], references: [id])
   therapistId  Int?       @unique
   therapist    Therapist? @relation(fields: [therapistId], references: [id])
 }
 
 model Service {
-  id              Int            @id @default(autoincrement())
+  id              Int             @id @default(autoincrement())
   name            String
   description     String?
   minutes         Int
   price           Int
   category        String
   tint            String?
-  commissionType  String         @default("PERCENT") // PERCENT | FIXED
-  commissionValue Int            @default(40)
-  active          Boolean        @default(true)
+  commissionType  String          @default("PERCENT") // PERCENT | FIXED
+  commissionValue Int             @default(40)
+  active          Boolean         @default(true)
   bookings        Booking[]
   billItems       BillItem[]
   packagePlans    PackagePlan[]
-  inventoryItem   InventoryItem?
+  inventoryItems  InventoryItem[]
 }
 
 model Therapist {
-  id        Int        @id @default(autoincrement())
-  name      String
-  specialty String?
-  years     Int        @default(0)
-  status    String     @default("AVAILABLE") // AVAILABLE | IN_SERVICE | OFF_SHIFT
-  user      User?
-  bookings  Booking[]
-  billItems BillItem[]
+  id         Int        @id @default(autoincrement())
+  branchId   Int
+  branch     Branch     @relation(fields: [branchId], references: [id])
+  name       String
+  specialty  String?
+  years      Int        @default(0)
+  status     String     @default("AVAILABLE") // AVAILABLE | IN_SERVICE | OFF_SHIFT
+  queueOrder Int        @default(0)           // lower number = earlier in round-robin queue
+  user       User?
+  bookings   Booking[]
+  billItems  BillItem[]
+
+  @@index([branchId, queueOrder])
 }
 
 model Room {
   id        Int        @id @default(autoincrement())
-  name      String     @unique
+  branchId  Int
+  branch    Branch     @relation(fields: [branchId], references: [id])
+  name      String
   status    String     @default("AVAILABLE") // AVAILABLE | IN_USE | RESERVED | CLEANING
   bookings  Booking[]
   billItems BillItem[]
+
+  @@unique([branchId, name])
 }
 
 model Customer {
@@ -113,6 +143,8 @@ model Voucher {
 
 model Booking {
   id          Int        @id @default(autoincrement())
+  branchId    Int
+  branch      Branch     @relation(fields: [branchId], references: [id])
   customerId  Int?
   customer    Customer?  @relation(fields: [customerId], references: [id])
   serviceId   Int
@@ -129,28 +161,36 @@ model Booking {
   createdAt   DateTime   @default(now())
   billItems   BillItem[]
 
+  @@index([branchId, startsAt])
   @@index([therapistId, startsAt, endsAt])
   @@index([roomId, startsAt, endsAt])
 }
 
 model Bill {
-  id            Int        @id @default(autoincrement())
-  billNo        String     @unique
-  status        String     // PAID | HELD | CANCELLED
-  customerId    Int?
-  customer      Customer?  @relation(fields: [customerId], references: [id])
-  subtotal      Int
-  discount      Int        @default(0)
-  voucherId     Int?
-  voucher       Voucher?   @relation(fields: [voucherId], references: [id])
-  voucherAmount Int        @default(0)
-  total         Int
-  tip           Int        @default(0)
-  tipMethod     String?    // CASH | PROMPTPAY | CARD
-  createdById   String?
-  createdAt     DateTime   @default(now())
-  items         BillItem[]
-  payments      Payment[]
+  id              Int        @id @default(autoincrement())
+  branchId        Int
+  branch          Branch     @relation(fields: [branchId], references: [id])
+  billNo          String     @unique
+  status          String     // PAID | HELD | CANCELLED
+  customerId      Int?
+  customer        Customer?  @relation(fields: [customerId], references: [id])
+  subtotal        Int
+  discount        Int        @default(0)
+  voucherId       Int?
+  voucher         Voucher?   @relation(fields: [voucherId], references: [id])
+  voucherAmount   Int        @default(0)
+  total           Int
+  tip             Int        @default(0)
+  tipMethod       String?    // CASH | PROMPTPAY | CARD
+  taxBuyerName    String?
+  taxBuyerId      String?
+  taxBuyerAddress String?
+  createdById     String?
+  createdAt       DateTime   @default(now())
+  items           BillItem[]
+  payments        Payment[]
+
+  @@index([branchId, createdAt])
 }
 
 model BillItem {
@@ -184,7 +224,9 @@ model Payment {
 
 model InventoryItem {
   id        Int             @id @default(autoincrement())
-  sku       String          @unique
+  branchId  Int
+  branch    Branch          @relation(fields: [branchId], references: [id])
+  sku       String
   name      String
   kind      String          @default("CONSUMABLE") // RETAIL | CONSUMABLE
   unit      String          @default("ชิ้น")
@@ -192,10 +234,13 @@ model InventoryItem {
   minStock  Int             @default(5)
   cost      Int             @default(0)
   price     Int             @default(0)
-  serviceId Int?            @unique
+  serviceId Int?
   service   Service?        @relation(fields: [serviceId], references: [id])
   active    Boolean         @default(true)
   movements StockMovement[]
+
+  @@unique([branchId, sku])
+  @@unique([branchId, serviceId])
 }
 
 model StockMovement {
@@ -206,4 +251,37 @@ model StockMovement {
   delta     Int
   note      String?
   createdAt DateTime      @default(now())
+}
+
+model ShopSetting {
+  id          Int     @id @default(1)
+  shopName    String  @default("บริษัท ละมุน เวลเนส จำกัด")
+  branchCode  String  @default("00000")
+  taxId       String  @default("0105569012345")
+  address     String  @default("88/8 ซอยอารีย์ 2 แขวงสามเสนใน เขตพญาไท กรุงเทพมหานคร 10400")
+  phone       String  @default("02-123-4567")
+  vatEnabled  Boolean @default(true)
+  vatIncluded Boolean @default(true)
+  vatRate     Int     @default(7)
+}
+
+model MonthlyExpense {
+  id            Int      @id @default(autoincrement())
+  branchId      Int
+  branch        Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  month         String   // YYYY-MM
+  waterUnits    Float    @default(0)
+  waterRate     Float    @default(18)
+  waterCost     Int      @default(0)
+  electricUnits Float    @default(0)
+  electricRate  Float    @default(5)
+  electricCost  Int      @default(0)
+  staffWages    Int      @default(0) // fixed salaries (reception, maid, manager)
+  materialExtra Int      @default(0) // extra raw materials, laundry outside inventory
+  rentCost      Int      @default(0)
+  otherCost     Int      @default(0)
+  note          String?
+  updatedAt     DateTime @updatedAt
+
+  @@unique([branchId, month])
 }

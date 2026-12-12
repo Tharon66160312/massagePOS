@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { baht } from '@/lib/money';
+import { useBranch } from './BranchProvider';
 
 type InventoryItem = {
   id: number;
@@ -35,6 +36,7 @@ const MOVE_LABEL: Record<Movement['type'], { label: string; variant: 'success' |
 };
 
 export function InventoryView({ canManage }: { canManage: boolean }) {
+  const { activeBranchId, activeBranch } = useBranch();
   const [filter, setFilter] = useState<'ALL' | 'RETAIL' | 'CONSUMABLE' | 'LOW'>('ALL');
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [movements, setMovements] = useState<Movement[]>([]);
@@ -64,13 +66,14 @@ export function InventoryView({ canManage }: { canManage: boolean }) {
   };
 
   const load = useCallback(async () => {
-    const res = await fetch('/api/inventory');
+    const qs = activeBranchId ? `?branchId=${activeBranchId}` : '';
+    const res = await fetch(`/api/inventory${qs}`);
     if (!res.ok) return;
     const data = await res.json();
     setItems(data.items);
     setMovements(data.movements);
-    setMoveForm((f) => ({ ...f, itemId: f.itemId || data.items[0]?.id || 0 }));
-  }, []);
+    setMoveForm((f) => ({ ...f, itemId: data.items[0]?.id || 0 }));
+  }, [activeBranchId]);
 
   useEffect(() => {
     load();
@@ -130,7 +133,7 @@ export function InventoryView({ canManage }: { canManage: boolean }) {
     <main className="workspace">
       <header className="workspace__head">
         <div>
-          <h1>สต็อกและวัสดุสิ้นเปลือง</h1>
+          <h1>สต็อกและวัสดุสิ้นเปลือง {activeBranch ? `· ${activeBranch.name}` : ''}</h1>
           <p>ควบคุมสินค้าขายปลีกหน้าร้าน การเบิกของใช้ในห้องนวด และแจ้งเตือนเมื่อใกล้หมด</p>
         </div>
         {canManage && (

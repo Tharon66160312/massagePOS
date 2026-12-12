@@ -6,10 +6,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { baht } from '@/lib/money';
 
+type PublicBranch = { id: number; code: string; name: string; address: string; phone: string; isMain: boolean };
 type PublicService = { id: number; name: string; description: string | null; minutes: number; price: number; category: string; tint: string | null };
-type PublicTherapist = { id: number; name: string; specialty: string | null; years: number };
+type PublicTherapist = { id: number; branchId: number; name: string; specialty: string | null; years: number };
 type Confirmed = {
   bookingNo: string;
+  branch: string;
   startsAt: string;
   endsAt: string;
   service: { name: string; minutes: number; price: number };
@@ -24,10 +26,12 @@ const defaultSlot = () => {
 };
 
 export default function PublicBookingPage() {
+  const [branches, setBranches] = useState<PublicBranch[]>([]);
   const [services, setServices] = useState<PublicService[]>([]);
   const [therapists, setTherapists] = useState<PublicTherapist[]>([]);
+  const [branchId, setBranchId] = useState<number>(0);
   const [serviceId, setServiceId] = useState<number>(0);
-  const [therapistId, setTherapistId] = useState<string>(''); // '' = auto-assign
+  const [therapistId, setTherapistId] = useState<string>('');
   const [startsAt, setStartsAt] = useState(defaultSlot());
   const [source, setSource] = useState<'WEB' | 'LINE_OA'>('LINE_OA');
   const [customerName, setCustomerName] = useState('');
@@ -40,12 +44,16 @@ export default function PublicBookingPage() {
   useEffect(() => {
     fetch('/api/public/booking')
       .then((r) => r.json())
-      .then((d: { services: PublicService[]; therapists: PublicTherapist[] }) => {
-        setServices(d.services);
-        setTherapists(d.therapists);
-        if (d.services[0]) setServiceId(d.services[0].id);
+      .then((d: { branches: PublicBranch[]; services: PublicService[]; therapists: PublicTherapist[] }) => {
+        setBranches(d.branches ?? []);
+        setServices(d.services ?? []);
+        setTherapists(d.therapists ?? []);
+        if (d.branches?.[0]) setBranchId(d.branches[0].id);
+        if (d.services?.[0]) setServiceId(d.services[0].id);
       });
   }, []);
+
+  const branchTherapists = therapists.filter((t) => t.branchId === branchId);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -55,6 +63,7 @@ export default function PublicBookingPage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        branchId,
         serviceId,
         therapistId: therapistId ? Number(therapistId) : undefined,
         startsAt: new Date(startsAt).toISOString(),
@@ -75,10 +84,10 @@ export default function PublicBookingPage() {
       <div className="mx-auto max-w-3xl">
         <div className="mb-8 text-center">
           <div className="text-4xl font-semibold text-primary">ละมุน</div>
-          <div className="text-xs tracking-widest text-muted-foreground">LAMUN MASSAGE · สาขาอารีย์</div>
+          <div className="text-xs tracking-widest text-muted-foreground">LAMUN MASSAGE · จองคิวออนไลน์ทุกสาขา</div>
           <h1 className="mt-3 text-2xl font-semibold text-ink">จองคิวนวดออนไลน์</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            เลือกคอร์สที่ต้องการ ระบบจะเช็คห้องและหมอนวดว่างแบบ Real-time ทันที
+            เลือกสาขาและคอร์สที่ต้องการ ระบบจะเช็คห้องและหมอนวดว่างแบบ Real-time ทันที
           </p>
         </div>
 
@@ -89,10 +98,16 @@ export default function PublicBookingPage() {
               <Badge variant="success">{confirmed.bookingNo}</Badge>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
-              <div className="rounded-lg bg-secondary p-4 space-y-2">
+              <div className="space-y-2 rounded-lg bg-secondary p-4">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">สาขาที่จอง</span>
+                  <span className="font-semibold text-primary">{confirmed.branch}</span>
+                </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">คอร์สบริการ</span>
-                  <span className="font-semibold">{confirmed.service.name} ({confirmed.service.minutes} นาที)</span>
+                  <span className="font-semibold">
+                    {confirmed.service.name} ({confirmed.service.minutes} นาที)
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">วันและเวลา</span>
@@ -102,7 +117,9 @@ export default function PublicBookingPage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">หมอนวด / ห้อง</span>
-                  <span>{confirmed.therapist} · {confirmed.room}</span>
+                  <span>
+                    {confirmed.therapist} · {confirmed.room}
+                  </span>
                 </div>
                 <div className="flex justify-between border-t border-line pt-2">
                   <span className="text-muted-foreground">ราคาโดยประมาณ</span>
@@ -121,7 +138,7 @@ export default function PublicBookingPage() {
           <form onSubmit={submit} className="space-y-6">
             <Card className="bg-white">
               <CardHeader>
-                <CardTitle>1. เลือกคอร์สนวด</CardTitle>
+                <CardTitle>1. เลือกสาขาที่สะดวกเข้ารับบริการ</CardTitle>
                 <div className="flex gap-1.5">
                   <button
                     type="button"
@@ -138,6 +155,35 @@ export default function PublicBookingPage() {
                     จองผ่านเว็บไซต์
                   </button>
                 </div>
+              </CardHeader>
+              <CardContent className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {branches.map((br) => {
+                  const active = br.id === branchId;
+                  return (
+                    <button
+                      type="button"
+                      key={br.id}
+                      onClick={() => {
+                        setBranchId(br.id);
+                        setTherapistId('');
+                      }}
+                      className={`rounded-lg border p-3.5 text-left transition-all ${active ? 'border-2 border-primary bg-[#f5f7f0]' : 'border-line bg-white hover:bg-muted'}`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-ink">{br.name}</span>
+                        {br.isMain && <Badge variant="default">สาขาหลัก</Badge>}
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground">{br.address}</p>
+                      {br.phone && <p className="mt-1 text-xs text-primary">โทร {br.phone}</p>}
+                    </button>
+                  );
+                })}
+              </CardContent>
+            </Card>
+
+            <Card className="bg-white">
+              <CardHeader>
+                <CardTitle>2. เลือกคอร์สนวด</CardTitle>
               </CardHeader>
               <CardContent className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {services.map((s) => {
@@ -165,22 +211,22 @@ export default function PublicBookingPage() {
 
             <Card className="bg-white">
               <CardHeader>
-                <CardTitle>2. เลือกวันเวลาและหมอนวด</CardTitle>
+                <CardTitle>3. เลือกวันเวลาและหมอนวด</CardTitle>
               </CardHeader>
-              <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-2 text-sm">
+              <CardContent className="grid grid-cols-1 gap-4 text-sm md:grid-cols-2">
                 <label className="space-y-1.5 font-medium">
                   วันและเวลาที่ต้องการเข้ารับบริการ
                   <Input type="datetime-local" required value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
                 </label>
                 <label className="space-y-1.5 font-medium">
-                  เลือกหมอนวด
+                  เลือกหมอนวดประจำสาขา
                   <select
                     className="h-10 w-full rounded-md border border-line bg-white px-3"
                     value={therapistId}
                     onChange={(e) => setTherapistId(e.target.value)}
                   >
                     <option value="">ให้ทางร้านจัดคิวหมอนวดที่ว่างให้ (แนะนำ)</option>
-                    {therapists.map((t) => (
+                    {branchTherapists.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name} (ถนัด{t.specialty} · ประสบการณ์ {t.years} ปี)
                       </option>
@@ -192,7 +238,7 @@ export default function PublicBookingPage() {
 
             <Card className="bg-white">
               <CardHeader>
-                <CardTitle>3. ข้อมูลผู้จอง</CardTitle>
+                <CardTitle>4. ข้อมูลผู้จอง</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4 text-sm">
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

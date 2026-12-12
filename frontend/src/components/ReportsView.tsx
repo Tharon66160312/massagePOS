@@ -6,8 +6,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { baht } from '@/lib/money';
 import { PAY_LABEL, type PayMethod } from '@/lib/types';
+import { useBranch } from './BranchProvider';
 
 type Report = {
+  branchScope: string;
   period: 'day' | 'month';
   label: string;
   bills: number;
@@ -23,15 +25,18 @@ type Report = {
   voucherRedeemedAmount: number;
   byMethod: Record<PayMethod, number>;
   tipByMethod: Record<PayMethod, number>;
+  byBranch: { id: number; code: string; name: string; bills: number; revenue: number; commission: number; profit: number }[];
   services: { name: string; count: number; revenue: number; commission: number }[];
   byHour: number[];
-  therapists: { name: string; services: number; minutes: number; revenue: number; commission: number; tips: number; payout: number }[];
+  therapists: { name: string; branchName?: string; services: number; minutes: number; revenue: number; commission: number; tips: number; payout: number }[];
 };
 
 const today = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
 const currentMonth = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7);
 
 export function ReportsView() {
+  const { activeBranchId, activeBranch, canSwitchBranch } = useBranch();
+  const [scope, setScope] = useState<'branch' | 'all'>('branch');
   const [period, setPeriod] = useState<'day' | 'month'>('day');
   const [date, setDate] = useState(today());
   const [month, setMonth] = useState(currentMonth());
@@ -40,11 +45,12 @@ export function ReportsView() {
 
   useEffect(() => {
     setError('');
-    const qs = period === 'month' ? `period=month&month=${month}` : `period=day&date=${date}`;
+    const branchParam = canSwitchBranch && scope === 'all' ? '&branchId=all' : activeBranchId ? `&branchId=${activeBranchId}` : '';
+    const qs = (period === 'month' ? `period=month&month=${month}` : `period=day&date=${date}`) + branchParam;
     fetch(`/api/reports/daily?${qs}`)
       .then(async (res) => (res.ok ? setR(await res.json()) : setError((await res.json()).error)))
       .catch(() => setError('โหลดรายงานไม่สำเร็จ'));
-  }, [period, date, month]);
+  }, [period, date, month, scope, activeBranchId, canSwitchBranch]);
 
   const peak = r ? Math.max(1, ...r.byHour) : 1;
 
@@ -52,10 +58,20 @@ export function ReportsView() {
     <main className="workspace">
       <header className="workspace__head">
         <div>
-          <h1>รายงานและปิดกะ</h1>
-          <p>สรุปยอดขาย กำไรขั้นต้น ค่ามือหมอนวด และยอดแพ็กเกจ/บัตรกำนัล (รายวัน / รายเดือน)</p>
+          <h1>รายงานและปิดกะ · {r?.branchScope ?? activeBranch?.name ?? ''}</h1>
+          <p>สรุปยอดขาย กำไรขั้นต้น ค่ามือหมอนวด และเปรียบเทียบผลงานแต่ละสาขา</p>
         </div>
-        <div className="flex items-center gap-2 print:hidden">
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
+          {canSwitchBranch && (
+            <>
+              <button className={`chip ${scope === 'branch' ? 'is-active' : ''}`} onClick={() => setScope('branch')}>
+                เฉพาะ {activeBranch?.name ?? 'สาขานี้'}
+              </button>
+              <button className={`chip ${scope === 'all' ? 'is-active' : ''}`} onClick={() => setScope('all')}>
+                ภาพรวมทุกสาขา
+              </button>
+            </>
+          )}
           <button className={`chip ${period === 'day' ? 'is-active' : ''}`} onClick={() => setPeriod('day')}>
             รายวัน (ปิดกะ)
           </button>
@@ -63,9 +79,9 @@ export function ReportsView() {
             สรุปรายเดือน
           </button>
           {period === 'day' ? (
-            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-44" />
+            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-40" />
           ) : (
-            <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-44" />
+            <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-40" />
           )}
           <Button variant="outline" onClick={() => window.print()}>
             พิมพ์รายงาน
@@ -82,7 +98,7 @@ export function ReportsView() {
           <div className="mt-8 grid grid-cols-4 gap-3">
             {[
               ['ยอดขายบิลหน้าร้าน', baht(r.revenue), `${r.bills} บิล · ส่วนลด ${baht(r.discounts, false)}`],
-              ['รายได้ขายแพ็กเกจใหม่', baht(r.packageSalesRevenue), `ขาย ${r.packageSalesCount} แพ็กเกจ · ตัดใช้ ${r.packageRedemptions} ครั้ง`],
+              ['รายได้ขายแพ็กเกจใหม่ (รวม)', baht(r.packageSalesRevenue), `ขาย ${r.packageSalesCount} แพ็กเกจ · ตัดใช้ ${r.packageRedemptions} ครั้ง`],
               ['ต้นทุนค่ามือหมอนวดรวม', baht(r.totalCommissions), `ไม่รวมทิป ${baht(Object.values(r.tipByMethod).reduce((a, b) => a + b, 0), false)}`],
               ['กำไรขั้นต้น (หักค่ามือ)', baht(r.grossProfit), 'ยอดบิล + ขายแพ็กเกจ − ค่ามือ'],
             ].map(([k, v, sub]) => (
@@ -95,6 +111,40 @@ export function ReportsView() {
               </Card>
             ))}
           </div>
+
+          {r.byBranch.length > 1 && (
+            <Card className="mt-4">
+              <CardHeader>
+                <CardTitle>เปรียบเทียบยอดขายและกำไรแยกตามสาขา</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <table className="w-full text-sm">
+                  <thead className="text-left text-muted-foreground">
+                    <tr>
+                      <th>สาขา</th>
+                      <th className="text-right">จำนวนบิล</th>
+                      <th className="text-right">ยอดขายสุทธิ</th>
+                      <th className="text-right">ค่ามือหมอนวด</th>
+                      <th className="text-right">กำไรหลังหักค่ามือ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {r.byBranch.map((br) => (
+                      <tr key={br.id} className="border-t border-line tabular-nums">
+                        <td className="py-2 font-medium">
+                          {br.name} <span className="text-xs text-muted-foreground">({br.code})</span>
+                        </td>
+                        <td className="text-right">{br.bills}</td>
+                        <td className="text-right">{baht(br.revenue)}</td>
+                        <td className="text-right text-muted-foreground">{baht(br.commission)}</td>
+                        <td className="text-right font-semibold text-primary">{baht(br.profit)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </CardContent>
+            </Card>
+          )}
 
           <div className="mt-4 grid grid-cols-3 gap-3">
             <Card>
@@ -130,7 +180,9 @@ export function ReportsView() {
               <CardContent className="space-y-2 text-sm">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">ขายแพ็กเกจใหม่</span>
-                  <span className="font-medium">{r.packageSalesCount} รายการ ({baht(r.packageSalesRevenue)})</span>
+                  <span className="font-medium">
+                    {r.packageSalesCount} รายการ ({baht(r.packageSalesRevenue)})
+                  </span>
                 </div>
                 <div className="flex justify-between border-t border-line pt-2">
                   <span className="text-muted-foreground">ลูกค้ามาตัดสิทธิ์แพ็กเกจ</span>
@@ -138,7 +190,9 @@ export function ReportsView() {
                 </div>
                 <div className="flex justify-between border-t border-line pt-2">
                   <span className="text-muted-foreground">ออกบัตรกำนัลใหม่</span>
-                  <span className="font-medium">{r.voucherIssuedCount} ใบ ({baht(r.voucherSalesRevenue)})</span>
+                  <span className="font-medium">
+                    {r.voucherIssuedCount} ใบ ({baht(r.voucherSalesRevenue)})
+                  </span>
                 </div>
                 <div className="flex justify-between border-t border-line pt-2">
                   <span className="text-muted-foreground">ยอดใช้บัตรกำนัลหักบิล</span>
@@ -191,6 +245,7 @@ export function ReportsView() {
                 <thead className="text-left text-muted-foreground">
                   <tr>
                     <th>หมอนวด</th>
+                    {scope === 'all' && <th>สาขา</th>}
                     <th className="text-right">งาน</th>
                     <th className="text-right">นาที</th>
                     <th className="text-right">ยอดบริการ</th>
@@ -202,14 +257,15 @@ export function ReportsView() {
                 <tbody>
                   {r.therapists.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-3 text-muted-foreground">
+                      <td colSpan={scope === 'all' ? 8 : 7} className="py-3 text-muted-foreground">
                         ไม่มีข้อมูล
                       </td>
                     </tr>
                   )}
                   {r.therapists.map((t) => (
-                    <tr key={t.name} className="border-t border-line tabular-nums">
+                    <tr key={`${t.branchName}-${t.name}`} className="border-t border-line tabular-nums">
                       <td className="py-2 font-medium">{t.name}</td>
+                      {scope === 'all' && <td className="text-muted-foreground">{t.branchName}</td>}
                       <td className="text-right">{t.services}</td>
                       <td className="text-right">{t.minutes}</td>
                       <td className="text-right">{baht(t.revenue)}</td>

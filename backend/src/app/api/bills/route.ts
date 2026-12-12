@@ -2,27 +2,35 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { requireRole } from '@/lib/rbac';
+import { requireRole, resolveBranchId } from '@/lib/rbac';
 import { lineCommission, linePrice } from '@/lib/money';
 
 export const dynamic = 'force-dynamic';
 
-const nextBillNo = async (tx: Prisma.TransactionClient) => {
-  const last = await tx.bill.findFirst({ orderBy: { id: 'desc' }, select: { billNo: true } });
-  const n = last ? Number(last.billNo.slice(3)) + 1 : 128;
-  return `LM-${String(n).padStart(5, '0')}`;
+const nextBillNo = async (tx: Prisma.TransactionClient, branchId: number) => {
+  const branch = await tx.branch.findUnique({ where: { id: branchId }, select: { code: true } });
+  const code = branch?.code ?? 'HQ';
+  const last = await tx.bill.findFirst({
+    where: { branchId },
+    orderBy: { id: 'desc' },
+    select: { billNo: true },
+  });
+  const lastNum = last ? Number(last.billNo.split('-').pop()) || 0 : 0;
+  const n = lastNum > 0 ? lastNum + 1 : 1;
+  return `LM-${code}-${String(n).padStart(5, '0')}`;
 };
 
 export async function GET(req: Request) {
   const auth = await requireRole(['OWNER', 'MANAGER', 'STAFF']);
   if ('error' in auth) return auth.error;
+  const branchId = (await resolveBranchId(req, auth.session.user))!;
   const sp = new URL(req.url).searchParams;
   if (sp.get('next') === '1') {
-    return NextResponse.json({ billNo: await nextBillNo(prisma) });
+    return NextResponse.json({ billNo: await nextBillNo(prisma, branchId) });
   }
   const status = sp.get('status');
   const bills = await prisma.bill.findMany({
-    where: status === 'HELD' || status === 'PAID' ? { status } : undefined,
+    where: { branchId, ...(status === 'HELD' || status === 'PAID' ? { status } : {}) },
     orderBy: { id: 'desc' },
     take: 50,
     include: {
@@ -70,12 +78,13 @@ const body = z.object({
 });
 
 /**
- * Create a bill. Prices, commissions, package redemptions, and voucher deductions
- * are always validated and recomputed on the server.
+ * Create a bill scoped to the active branch.
+ * Packages & Vouchers are shared across all branches; stock deduction & therapist rotation are per branch.
  */
 export async function POST(req: Request) {
   const auth = await requireRole(['OWNER', 'MANAGER', 'STAFF']);
   if ('error' in auth) return auth.error;
+  const branchId = (await resolveBranchId(req, auth.session.user))!;
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'ข้อมูลบิลไม่ถูกต้อง' }, { status: 400 });
   const b = parsed.data;
@@ -83,7 +92,6 @@ export async function POST(req: Request) {
   const services = await prisma.service.findMany({ where: { id: { in: b.items.map((i) => i.serviceId) }, active: true } });
   const byId = new Map(services.map((s) => [s.id, s]));
 
-  // Pre-fetch referenced customer packages
   const pkgIds = [...new Set(b.items.flatMap((i) => (i.customerPackageId ? [i.customerPackageId] : [])))];
   const pkgs = pkgIds.length
     ? await prisma.customerPackage.findMany({ where: { id: { in: pkgIds } }, include: { plan: true } })
@@ -152,7 +160,7 @@ export async function POST(req: Request) {
     prisma.$transaction(async (tx) => {
       if (b.resumeBillId) {
         const held = await tx.bill.findUnique({ where: { id: b.resumeBillId } });
-        if (!held || held.status !== 'HELD') throw new Error('RESUME_INVALID');
+        if (!held || held.status !== 'HELD' || held.branchId !== branchId) throw new Error('RESUME_INVALID');
         await tx.bill.delete({ where: { id: held.id } });
       }
       if (b.status === 'PAID') {
@@ -176,7 +184,8 @@ export async function POST(req: Request) {
 
       const created = await tx.bill.create({
         data: {
-          billNo: await nextBillNo(tx),
+          branchId,
+          billNo: await nextBillNo(tx, branchId),
           status: b.status,
           subtotal,
           discount,
@@ -204,16 +213,26 @@ export async function POST(req: Request) {
         },
       });
       if (b.status === 'PAID') {
+        const maxQ = await tx.therapist.aggregate({ where: { branchId }, _max: { queueOrder: true } });
+        let nextQ = (maxQ._max.queueOrder ?? 0) + 1;
+        const rotated = new Set<number>();
         for (const it of lines) {
-          // auto-deduct retail inventory when a linked product service is sold
-          const inv = await tx.inventoryItem.findUnique({ where: { serviceId: it.serviceId } });
+          if (it.therapistId && !rotated.has(it.therapistId)) {
+            rotated.add(it.therapistId);
+            await tx.therapist.update({
+              where: { id: it.therapistId },
+              data: { queueOrder: nextQ++ },
+            });
+          }
+          // auto-deduct retail inventory for this branch
+          const inv = await tx.inventoryItem.findFirst({ where: { branchId, serviceId: it.serviceId } });
           if (inv) {
             await tx.inventoryItem.update({
               where: { id: inv.id },
               data: { stock: { decrement: 1 } },
             });
             await tx.stockMovement.create({
-              data: { itemId: inv.id, type: 'SALE', delta: -1, note: `ขายหน้าร้าน` },
+              data: { itemId: inv.id, type: 'SALE', delta: -1, note: `ขายหน้าร้าน (${created.billNo})` },
             });
           }
           if (!it.bookingId) continue;

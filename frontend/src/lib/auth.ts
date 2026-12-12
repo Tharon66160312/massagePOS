@@ -21,7 +21,13 @@ export const authOptions: NextAuthOptions = {
           });
           if (!res.ok) return null;
           const user = await res.json();
-          return { id: user.id, name: user.name, email: user.email, role: user.role as Role };
+          return {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            role: user.role as Role,
+            branchId: user.branchId ?? null,
+          };
         } catch {
           return null;
         }
@@ -33,12 +39,14 @@ export const authOptions: NextAuthOptions = {
       if (user) {
         token.role = user.role;
         token.uid = user.id;
+        token.branchId = user.branchId ?? null;
       }
       return token;
     },
     session({ session, token }) {
       session.user.role = token.role as Role;
       session.user.id = token.uid as string;
+      session.user.branchId = token.branchId ?? null;
       return session;
     },
   },

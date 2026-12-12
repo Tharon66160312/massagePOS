@@ -1,15 +1,13 @@
 import { getBoard } from '@/lib/board';
-import { requireRole } from '@/lib/rbac';
+import { requireRole, resolveBranchId } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
-/**
- * Server-Sent Events feed of the queue board (pushed every 3s).
- * Works on a long-running Node host (Docker). On Vercel, swap this for Supabase Realtime.
- */
+/** Server-Sent Events feed of the queue board (pushed every 3s), scoped to the active branch. */
 export async function GET(req: Request) {
   const auth = await requireRole(['OWNER', 'MANAGER', 'STAFF', 'THERAPIST']);
   if ('error' in auth) return auth.error;
+  const branchId = (await resolveBranchId(req, auth.session.user))!;
 
   const enc = new TextEncoder();
   let timer: ReturnType<typeof setInterval>;
@@ -17,7 +15,7 @@ export async function GET(req: Request) {
     async start(controller) {
       const push = async () => {
         try {
-          controller.enqueue(enc.encode(`data: ${JSON.stringify(await getBoard())}\n\n`));
+          controller.enqueue(enc.encode(`data: ${JSON.stringify(await getBoard(branchId))}\n\n`));
         } catch {
           clearInterval(timer);
           controller.close();

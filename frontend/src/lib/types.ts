@@ -1,3 +1,14 @@
+export type BranchItem = {
+  id: number;
+  code: string;
+  name: string;
+  branchCode: string;
+  address: string;
+  phone: string;
+  isMain: boolean;
+  active: boolean;
+  _count?: { rooms: number; therapists: number; users: number; bills: number };
+};
 export type Service = { id: number; name: string; description: string | null; minutes: number; price: number; category: string; tint: string | null };
 export type Therapist = { id: number; name: string; specialty: string | null; years: number; status: 'AVAILABLE' | 'IN_SERVICE' | 'OFF_SHIFT' };
 export type Room = { id: number; name: string; status: 'AVAILABLE' | 'IN_USE' | 'RESERVED' | 'CLEANING' };
