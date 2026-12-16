@@ -8,6 +8,7 @@ import { PAY_LABEL, type PayMethod } from '@/lib/types';
 export type ReceiptBillData = {
   id: number;
   billNo: string;
+  status?: 'PAID' | 'HELD' | 'CANCELLED';
   createdAt: string;
   subtotal: number;
   discount: number;
@@ -87,6 +88,11 @@ export function ReceiptClient({ initialBill }: { initialBill: ReceiptBillData })
   return (
     <div className="min-h-screen bg-secondary py-6 print:bg-white print:py-0">
       {/* Top Action Bar (hidden when printing) */}
+      {bill.status === 'CANCELLED' && (
+        <div className="mx-auto mb-4 max-w-2xl rounded-lg border-2 border-red-600 bg-red-50 px-4 py-3 text-center text-sm font-bold text-red-700">
+          ⚠️ เอกสารนี้ถูกยกเลิกแล้ว (VOID) — ไม่สามารถใช้เป็นหลักฐานการรับเงินหรือใบกำกับภาษีได้
+        </div>
+      )}
       <div className="mx-auto mb-6 max-w-2xl space-y-3 rounded-lg border border-line bg-surface p-4 print:hidden">
         <div className="flex items-center justify-between">
           <div className="flex gap-2">

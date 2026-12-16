@@ -8,6 +8,7 @@ import { useBranch } from './BranchProvider';
 const NAV = [
   { area: 'pos', href: '/pos', label: 'ขายหน้าร้าน', icon: 'grid' },
   { area: 'queue', href: '/queue', label: 'การจองและคิว', icon: 'calendar' },
+  { area: 'bills', href: '/bills', label: 'ประวัติบิลและใบเสร็จ', icon: 'receipt' },
   { area: 'customers', href: '/customers', label: 'ลูกค้าและสมาชิก', icon: 'users' },
   { area: 'packages', href: '/packages', label: 'แพ็กเกจและบัตรกำนัล', icon: 'card' },
   { area: 'inventory', href: '/inventory', label: 'สต็อกและของใช้ในร้าน', icon: 'grid' },
@@ -20,7 +21,34 @@ const NAV = [
 
 export function Sidebar({ name, role }: { name: string; role: Role }) {
   const path = usePathname();
-  const { branches, activeBranch, activeBranchId, canSwitchBranch, setActiveBranchId } = useBranch();
+  const { branches, activeBranch, canSwitchBranch } = useBranch();
+
+  const branchContent = (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+        <div className="branch__name">{activeBranch?.name ?? 'สาขาอารีย์'}</div>
+        {canSwitchBranch && branches.length > 1 && (
+          <span
+            style={{
+              fontSize: 10,
+              fontWeight: 600,
+              color: 'var(--primary)',
+              background: '#e5efe0',
+              padding: '2px 6px',
+              borderRadius: 99,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            สลับสาขา ↗
+          </span>
+        )}
+      </div>
+      <div className="branch__meta">
+        {activeBranch?.isMain ? 'สาขาหลัก' : `สาขา ${activeBranch?.code ?? ''}`} ·{' '}
+        {activeBranch?.active === false ? 'ปิดชั่วคราว' : 'เปิดให้บริการ'}
+      </div>
+    </>
+  );
 
   return (
     <aside className="sidebar">
@@ -29,44 +57,20 @@ export function Sidebar({ name, role }: { name: string; role: Role }) {
         <div className="brand__sub">LAMUN MASSAGE</div>
       </div>
 
-      <div className="branch" style={{ height: 'auto', minHeight: 62 }}>
-        {canSwitchBranch && branches.length > 1 ? (
-          <>
-            <select
-              aria-label="เลือกสาขา"
-              value={activeBranchId ?? ''}
-              onChange={(e) => setActiveBranchId(Number(e.target.value))}
-              style={{
-                width: '100%',
-                background: 'transparent',
-                border: 0,
-                fontWeight: 600,
-                fontSize: 14,
-                color: 'var(--ink)',
-                outline: 'none',
-                cursor: 'pointer',
-              }}
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.code})
-                </option>
-              ))}
-            </select>
-            <div className="branch__meta">
-              {activeBranch?.isMain ? 'สาขาหลัก' : `รหัส ${activeBranch?.branchCode ?? ''}`} ·{' '}
-              {activeBranch?.active ? 'เปิดให้บริการ' : 'ปิดชั่วคราว'}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="branch__name">{activeBranch?.name ?? 'สาขาอารีย์'}</div>
-            <div className="branch__meta">
-              {activeBranch?.isMain ? 'สาขาหลัก' : `สาขา ${activeBranch?.code ?? ''}`} · เปิดให้บริการ
-            </div>
-          </>
-        )}
-      </div>
+      {canSwitchBranch ? (
+        <Link
+          href="/branches"
+          className="branch"
+          title="ไปหน้าจัดการและสลับสาขา"
+          style={{ display: 'block', height: 'auto', minHeight: 62, textDecoration: 'none', color: 'inherit' }}
+        >
+          {branchContent}
+        </Link>
+      ) : (
+        <div className="branch" style={{ height: 'auto', minHeight: 62 }}>
+          {branchContent}
+        </div>
+      )}
 
       <div className="eyebrow">WORKSPACE</div>
       <nav className="nav">

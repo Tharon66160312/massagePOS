@@ -10,6 +10,7 @@ export const ROLE_LABEL_CLIENT: Record<Role, string> = {
 
 export const ACCESS_CLIENT: Record<string, Role[]> = {
   pos: ['OWNER', 'MANAGER', 'STAFF'],
+  bills: ['OWNER', 'MANAGER', 'STAFF'],
   receipt: ['OWNER', 'MANAGER', 'STAFF'],
   customers: ['OWNER', 'MANAGER', 'STAFF'],
   packages: ['OWNER', 'MANAGER', 'STAFF'],

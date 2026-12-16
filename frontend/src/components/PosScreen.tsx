@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { baht, linePrice } from '@/lib/money';
@@ -105,8 +105,23 @@ export function PosScreen() {
   const [voucherInput, setVoucherInput] = useState('');
   const [appliedVoucher, setAppliedVoucher] = useState<VoucherItem | null>(null);
   const [showQrModal, setShowQrModal] = useState(false);
+  const [cashReceived, setCashReceived] = useState('');
   const [offlineQueue, setOfflineQueue] = useState<Record<string, unknown>[]>([]);
   const [isOffline, setIsOffline] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Keyboard shortcut '/' focuses the service search input
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     try {
@@ -207,9 +222,19 @@ export function PosScreen() {
       .catch(() => {});
     setLines([]);
     setResumeId(null);
+    setCashReceived('');
     refreshBillNo();
     loadHeld();
   }, [activeBranchId]);
+
+  // Open from Bill History: /pos?resume=ID resumes a HELD bill directly.
+  const resumeParamId = Number(params.get('resume')) || undefined;
+  useEffect(() => {
+    if (!resumeParamId || !catalog || !held.length) return;
+    if (resumeId === resumeParamId) return;
+    const match = held.find((h) => h.id === resumeParamId);
+    if (match) resume(match);
+  }, [resumeParamId, catalog, held]);
 
   // Open from the queue board: /pos?booking=ID pre-fills the bill.
   const bookingId = Number(params.get('booking')) || undefined;
@@ -319,10 +344,19 @@ export function PosScreen() {
   const promptPayTipPart = tipNum > 0 && tipMethod === 'PROMPTPAY' ? tipNum : 0;
   const promptPayDue = promptPayBillPart + promptPayTipPart;
 
+  const isSingleCash = total > 0 && !split && method === 'CASH';
+  const cashDue = total + (tipNum > 0 && tipMethod === 'CASH' ? tipNum : 0);
+  const cashReceivedNum = Number(cashReceived) || 0;
+  const cashChange = cashReceived !== '' ? cashReceivedNum - cashDue : 0;
+  const cashShort = isSingleCash && cashReceived !== '' && cashReceivedNum < cashDue;
+
   function handlePayClick() {
     if (busy || !lines.length) return;
     if (total > 0 && split && splitRemaining !== 0) {
       return flash(`ยอดแบ่งจ่ายยังไม่ครบ (เหลือ ${baht(splitRemaining)})`);
+    }
+    if (cashShort) {
+      return flash(`รับเงินสดยังไม่ครบ (ขาดอีก ${baht(cashDue - cashReceivedNum)})`);
     }
     if (promptPayDue > 0) {
       setShowQrModal(true);
@@ -372,7 +406,11 @@ export function PosScreen() {
       const data = await res.json();
       setBusy(false);
       if (!res.ok) return flash(data.error ?? 'บันทึกไม่สำเร็จ');
-      flash(status === 'PAID' ? `รับชำระ ${baht(total)} เรียบร้อย (${data.billNo})` : `พักบิลแล้ว (${data.billNo})`);
+      flash(
+        status === 'PAID'
+          ? `รับชำระ ${baht(total)} เรียบร้อย (${data.billNo})${isSingleCash && cashReceived !== '' && cashChange > 0 ? ` · เงินทอน ${baht(cashChange)}` : ''}`
+          : `พักบิลแล้ว (${data.billNo})`,
+      );
       setLastBillId(status === 'PAID' ? data.id : null);
     } catch {
       // Network offline fallback: queue bill locally in browser storage
@@ -389,6 +427,7 @@ export function PosScreen() {
     setPicked(null);
     setDiscount('');
     setAppliedVoucher(null);
+    setCashReceived('');
     setShowQrModal(false);
     setResumeId(null);
     refreshBillNo();
@@ -456,7 +495,13 @@ export function PosScreen() {
 
         <label className="search">
           <Icon name="search" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="ค้นหาบริการ หรือรหัสบริการ" />
+          <input
+            ref={searchInputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="ค้นหาบริการ หรือรหัสบริการ"
+          />
+          <kbd>/</kbd>
         </label>
         <div className="chips">
           {CATEGORIES.map((c) => (
@@ -862,14 +907,93 @@ export function PosScreen() {
                 </button>
               </div>
               {!split ? (
-                <div className="pay">
-                  {METHODS.map((m) => (
-                    <button key={m} className={`pay__opt ${method === m ? 'is-active' : ''}`} onClick={() => setMethod(m)}>
-                      <Icon name={PAY_ICON[m]} size={22} />
-                      {PAY_LABEL[m]}
-                    </button>
-                  ))}
-                </div>
+                <>
+                  <div className="pay">
+                    {METHODS.map((m) => (
+                      <button
+                        key={m}
+                        className={`pay__opt ${method === m ? 'is-active' : ''}`}
+                        onClick={() => {
+                          setMethod(m);
+                          if (m !== 'CASH') setCashReceived('');
+                        }}
+                      >
+                        <Icon name={PAY_ICON[m]} size={22} />
+                        {PAY_LABEL[m]}
+                      </button>
+                    ))}
+                  </div>
+                  {isSingleCash && (
+                    <div
+                      style={{
+                        marginTop: 10,
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        background: '#f5f6f0',
+                        border: '1px solid var(--line)',
+                        display: 'grid',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink)' }}>
+                          รับเงินสด{tipNum > 0 && tipMethod === 'CASH' ? ' (รวมทิป)' : ''}
+                        </span>
+                        <input
+                          className="note"
+                          style={{ margin: 0, height: 32, width: 120, textAlign: 'right', fontWeight: 600, background: '#fff' }}
+                          inputMode="numeric"
+                          placeholder={String(cashDue)}
+                          value={cashReceived}
+                          onChange={(e) => setCashReceived(e.target.value.replace(/\D/g, ''))}
+                        />
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                        {[
+                          { label: 'พอดี', val: cashDue },
+                          { label: '฿500', val: 500 },
+                          { label: '฿1,000', val: 1000 },
+                          { label: '฿2,000', val: 2000 },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => setCashReceived(String(preset.val))}
+                            style={{
+                              height: 28,
+                              borderRadius: 6,
+                              border: '1px solid var(--line)',
+                              background: cashReceived === String(preset.val) ? 'var(--primary)' : '#fff',
+                              color: cashReceived === String(preset.val) ? '#fff' : 'var(--ink)',
+                              fontSize: 11,
+                              fontWeight: 500,
+                              textAlign: 'center',
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      {cashReceived !== '' && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            paddingTop: 6,
+                            borderTop: '1px dashed var(--line)',
+                            fontSize: 13,
+                            fontWeight: 600,
+                            color: cashShort ? '#b91c1c' : 'var(--primary)',
+                          }}
+                        >
+                          <span>{cashShort ? 'รับเงินสดไม่ครบ (ขาดอีก)' : 'เงินทอนลูกค้า'}</span>
+                          <span>{baht(Math.abs(cashChange))}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
               ) : (
                 <div style={{ display: 'grid', gap: 6 }}>
                   {METHODS.map((m) => (
@@ -935,6 +1059,7 @@ export function PosScreen() {
                 setPicked(null);
                 setDiscount('');
                 setAppliedVoucher(null);
+                setCashReceived('');
                 setResumeId(null);
                 flash('ยกเลิกบิลแล้ว');
               }}

@@ -23,19 +23,57 @@ const nextBillNo = async (tx: Prisma.TransactionClient, branchId: number) => {
 export async function GET(req: Request) {
   const auth = await requireRole(['OWNER', 'MANAGER', 'STAFF']);
   if ('error' in auth) return auth.error;
-  const branchId = (await resolveBranchId(req, auth.session.user))!;
   const sp = new URL(req.url).searchParams;
+  const allBranches = sp.get('branchId') === 'all' && auth.session.user.role === 'OWNER';
+  const branchId = allBranches ? null : (await resolveBranchId(req, auth.session.user))!;
   if (sp.get('next') === '1') {
-    return NextResponse.json({ billNo: await nextBillNo(prisma, branchId) });
+    const resolvedId = branchId ?? (await resolveBranchId(req, auth.session.user))!;
+    return NextResponse.json({ billNo: await nextBillNo(prisma, resolvedId) });
   }
+
   const status = sp.get('status');
+  const q = sp.get('q')?.trim();
+  const dateStr = sp.get('date')?.trim();
+  const monthStr = sp.get('month')?.trim();
+  const limit = Math.min(200, Math.max(10, Number(sp.get('limit')) || 100));
+
+  const where: Prisma.BillWhereInput = {};
+  if (branchId) where.branchId = branchId;
+  if (status === 'HELD' || status === 'PAID' || status === 'CANCELLED') {
+    where.status = status;
+  }
+  if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const start = new Date(`${dateStr}T00:00:00+07:00`);
+    const end = new Date(`${dateStr}T23:59:59.999+07:00`);
+    where.createdAt = { gte: start, lte: end };
+  } else if (monthStr && /^\d{4}-\d{2}$/.test(monthStr)) {
+    const [y, m] = monthStr.split('-').map(Number);
+    const start = new Date(`${monthStr}-01T00:00:00+07:00`);
+    const nextMonth = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+    const end = new Date(`${nextMonth}-01T00:00:00+07:00`);
+    where.createdAt = { gte: start, lt: end };
+  }
+  if (q) {
+    where.OR = [
+      { billNo: { contains: q, mode: 'insensitive' } },
+      { customer: { name: { contains: q, mode: 'insensitive' } } },
+      { customer: { phone: { contains: q, mode: 'insensitive' } } },
+    ];
+  }
+
   const bills = await prisma.bill.findMany({
-    where: { branchId, ...(status === 'HELD' || status === 'PAID' ? { status } : {}) },
+    where,
     orderBy: { id: 'desc' },
-    take: 50,
+    take: limit,
     include: {
+      branch: { select: { id: true, code: true, name: true } },
       payments: true,
-      items: true,
+      items: {
+        include: {
+          service: { select: { id: true, name: true } },
+          therapist: { select: { id: true, name: true } },
+        },
+      },
       customer: {
         include: {
           packages: {
