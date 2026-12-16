@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { baht, linePrice } from '@/lib/money';
 import { PAY_ICON, PAY_LABEL, type BoardBooking, type Catalog, type PayMethod, type Service } from '@/lib/types';
@@ -79,6 +80,7 @@ export function PosScreen() {
   const params = useSearchParams();
   const { activeBranchId, activeBranch } = useBranch();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [todayStats, setTodayStats] = useState({ totalQueue: 0, inService: 0, availableTherapists: 0 });
   const [lines, setLines] = useState<Line[]>([]);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('ทั้งหมด');
@@ -184,7 +186,25 @@ export function PosScreen() {
     const qs = activeBranchId ? `?branchId=${activeBranchId}` : '';
     fetch(`/api/catalog${qs}`)
       .then((r) => r.json())
-      .then(setCatalog);
+      .then((c: Catalog) => {
+        setCatalog(c);
+        setTodayStats((s) => ({
+          ...s,
+          availableTherapists: (c.therapists ?? []).filter((t) => t.status === 'AVAILABLE').length,
+        }));
+      });
+    fetch(`/api/bookings${qs}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b: { bookings?: BoardBooking[]; therapists?: { status: string }[] } | null) => {
+        if (!b) return;
+        const bks = b.bookings ?? [];
+        setTodayStats({
+          totalQueue: bks.length,
+          inService: bks.filter((x) => x.status === 'IN_SERVICE').length,
+          availableTherapists: (b.therapists ?? []).filter((t) => t.status === 'AVAILABLE').length,
+        });
+      })
+      .catch(() => {});
     setLines([]);
     setResumeId(null);
     refreshBillNo();
@@ -407,7 +427,34 @@ export function PosScreen() {
           </div>
         </header>
 
-        <label className="search" style={{ marginTop: 30 }}>
+        <section className="stats">
+          <div className="stat">
+            <div className="stat__label">คิววันนี้</div>
+            <div className="stat__value">
+              <strong>{todayStats.totalQueue}</strong>
+              <span>รายการ</span>
+            </div>
+            <Icon name="clock" className="stat__icon" />
+          </div>
+          <div className="stat">
+            <div className="stat__label">กำลังใช้บริการ</div>
+            <div className="stat__value">
+              <strong>{todayStats.inService}</strong>
+              <span>ท่าน</span>
+            </div>
+            <Icon name="clock" className="stat__icon" />
+          </div>
+          <div className="stat">
+            <div className="stat__label">หมอนวดว่าง</div>
+            <div className="stat__value">
+              <strong>{todayStats.availableTherapists}</strong>
+              <span>คน</span>
+            </div>
+            <Icon name="users-stat" className="stat__icon" />
+          </div>
+        </section>
+
+        <label className="search">
           <Icon name="search" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="ค้นหาบริการ หรือรหัสบริการ" />
         </label>
@@ -453,9 +500,14 @@ export function PosScreen() {
 
         <div className="section-head section-head--lg">
           <h2>หมอนวด (เรียงตามลำดับวนคิว)</h2>
-          <span style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 500 }}>
-            คิวถัดไป: {catalog.therapists.find((t) => t.status === 'AVAILABLE')?.name ?? 'ไม่มีหมอว่าง'}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            <span style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 500 }}>
+              คิวถัดไป: {catalog.therapists.find((t) => t.status === 'AVAILABLE')?.name ?? 'ไม่มีหมอว่าง'}
+            </span>
+            <Link href="/queue" className="link">
+              ดูคิวทั้งหมด →
+            </Link>
+          </div>
         </div>
         <div className="grid-3">
           {catalog.therapists.map((t, idx) => (
