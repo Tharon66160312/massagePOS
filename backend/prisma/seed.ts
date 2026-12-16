@@ -9,7 +9,7 @@ const prisma = new PrismaClient();
  * Safe & idempotent: never overwrites existing production transactions.
  */
 async function seedRealisticActivity() {
-  if ((await prisma.bill.count()) > 0) return;
+  if ((await prisma.bill.count()) >= 15) return;
 
   const branches = await prisma.branch.findMany({ orderBy: [{ isMain: 'desc' }, { id: 'asc' }] });
   const ari = branches.find((b) => b.code === 'ARI') ?? branches[0];
@@ -142,7 +142,7 @@ async function seedRealisticActivity() {
     const dayOfMonth = Number(bangkokDay.slice(8, 10));
     const ym = bangkokDay.slice(0, 7);
 
-    let billSeq = isMainBranch ? 120 : 40;
+    let billSeq = isMainBranch ? 200 : 100;
     const mkBill = async (
       createdAt: Date,
       custIdx: number,
